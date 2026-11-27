@@ -4,10 +4,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { OrderStatus, Prisma, SubscriptionStatus } from '@prisma/client';
+import {
+  OrderStatus,
+  PaymentStatus,
+  Prisma,
+  SubscriptionStatus,
+} from '@prisma/client';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { paginated } from '../../common/utils/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CreateTableDto, UpdateTableDto } from './dto/table.dto';
 
 const TABLE_SELECT = {
@@ -16,6 +22,7 @@ const TABLE_SELECT = {
   capacity: true,
   qrToken: true,
   isOccupied: true,
+  isOpenForOrdering: true,
   isActive: true,
   createdAt: true,
   _count: {
@@ -38,7 +45,10 @@ const TABLE_SELECT = {
 
 @Injectable()
 export class TablesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtimeGateway: RealtimeGateway,
+  ) {}
 
   async create(hotelId: string | null, dto: CreateTableDto) {
     if (!hotelId) throw new ForbiddenException('A hotel account is required.');
@@ -150,6 +160,53 @@ export class TablesService {
     });
     if (!result.count) throw new NotFoundException('Table not found.');
     return this.findTenantTable(hotelId, id);
+  }
+
+  async updateOrderingStatus(
+    hotelId: string | null,
+    id: string,
+    isOpenForOrdering: boolean,
+  ) {
+    if (!hotelId) throw new ForbiddenException('A hotel account is required.');
+
+    const table = await this.prisma.$transaction(async (transaction) => {
+      const lockedTable = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT "id"
+        FROM "Table"
+        WHERE "id" = ${id}::uuid
+          AND "hotelId" = ${hotelId}::uuid
+          AND "isActive" = true
+        FOR UPDATE
+      `;
+      if (!lockedTable.length) throw new NotFoundException('Table not found.');
+
+      const updated = await transaction.table.update({
+        where: { id },
+        data: { isOpenForOrdering },
+        select: TABLE_SELECT,
+      });
+      if (!isOpenForOrdering) {
+        const unpaidOrders = await transaction.order.count({
+          where: {
+            hotelId,
+            tableId: id,
+            paymentStatus: PaymentStatus.UNPAID,
+            status: { not: OrderStatus.CANCELLED },
+          },
+        });
+        if (!unpaidOrders && updated.isOccupied) {
+          return transaction.table.update({
+            where: { id },
+            data: { isOccupied: false },
+            select: TABLE_SELECT,
+          });
+        }
+      }
+      return updated;
+    });
+
+    this.realtimeGateway.emitTableUpdated(hotelId, table);
+    return table;
   }
 
   async remove(hotelId: string | null, id: string) {

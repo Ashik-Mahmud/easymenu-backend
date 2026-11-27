@@ -19,6 +19,7 @@ const HOTEL_SELECT = {
   phone: true,
   currency: true,
   vatPercentage: true,
+  requireTableUnlock: true,
   isActive: true,
   createdAt: true,
   updatedAt: true,
@@ -69,6 +70,9 @@ export class HotelsService {
     }
     if (dto.vatPercentage !== undefined) {
       data.vatPercentage = dto.vatPercentage;
+    }
+    if (dto.requireTableUnlock !== undefined) {
+      data.requireTableUnlock = dto.requireTableUnlock;
     }
 
     const result = await this.prisma.hotel.updateMany({

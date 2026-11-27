@@ -64,6 +64,11 @@ export class UpdateHotelDto {
   @Min(0)
   @Max(100)
   vatPercentage?: number;
+
+  @ApiPropertyOptional({ example: true, default: false })
+  @IsOptional()
+  @IsBoolean()
+  requireTableUnlock?: boolean;
 }
 
 export class UpdateHotelStatusDto {

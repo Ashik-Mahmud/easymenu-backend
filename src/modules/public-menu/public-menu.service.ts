@@ -1,5 +1,9 @@
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -23,6 +27,7 @@ const TABLE_WITH_HOTEL = {
   hotelId: true,
   name: true,
   isActive: true,
+  isOpenForOrdering: true,
   hotel: {
     select: {
       id: true,
@@ -34,6 +39,7 @@ const TABLE_WITH_HOTEL = {
       currency: true,
       vatPercentage: true,
       isActive: true,
+      requireTableUnlock: true,
       deletedAt: true,
       subscription: {
         select: { status: true, endDate: true },
@@ -113,21 +119,43 @@ export class PublicMenuService {
       currency: table.hotel.currency,
       vatPercentage: table.hotel.vatPercentage,
       isActive: table.hotel.isActive,
+      requireTableUnlock: table.hotel.requireTableUnlock,
     };
     return {
       hotel,
       table: { id: table.id, name: table.name },
+      canOrder: !table.hotel.requireTableUnlock || table.isOpenForOrdering,
       categories,
     };
   }
 
   async createOrder(qrToken: string, dto: CreatePublicOrderDto) {
+    const totalQuantity = dto.items.reduce(
+      (total, item) => total + item.quantity,
+      0,
+    );
+    if (totalQuantity > 50) {
+      throw new BadRequestException(
+        'Order quantity exceeds the limit for self-ordering. Please contact a waiter for large group orders.',
+      );
+    }
     const uniqueMenuItemIds = new Set(dto.items.map((item) => item.menuItemId));
     if (uniqueMenuItemIds.size !== dto.items.length) {
       throw new BadRequestException('Each menu item may only appear once.');
     }
 
     const order = await this.prisma.$transaction(async (transaction) => {
+      const lockedTable = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT "id"
+        FROM "Table"
+        WHERE "qrToken" = ${qrToken}
+          AND "isActive" = true
+        FOR UPDATE
+      `;
+      if (!lockedTable.length) {
+        throw new NotFoundException('The table QR code is unavailable.');
+      }
+
       const table = await transaction.table.findFirst({
         where: {
           qrToken,
@@ -154,6 +182,20 @@ export class PublicMenuService {
       });
       if (!table) {
         throw new NotFoundException('The table QR code is unavailable.');
+      }
+      this.assertTableOpenForOrdering(table);
+
+      const pendingOrders = await transaction.order.count({
+        where: {
+          hotelId: table.hotelId,
+          tableId: table.id,
+          status: OrderStatus.PENDING,
+        },
+      });
+      if (pendingOrders >= 2) {
+        throw new BadRequestException(
+          'You already have pending orders being reviewed. Please wait for staff confirmation.',
+        );
       }
 
       const menuItems = await transaction.menuItem.findMany({
@@ -274,6 +316,17 @@ export class PublicMenuService {
   async createServiceRequest(qrToken: string, dto: CreateServiceRequestDto) {
     const serviceRequest = await this.prisma.$transaction(
       async (transaction) => {
+        const lockedTable = await transaction.$queryRaw<{ id: string }[]>`
+          SELECT "id"
+          FROM "Table"
+          WHERE "qrToken" = ${qrToken}
+            AND "isActive" = true
+          FOR UPDATE
+        `;
+        if (!lockedTable.length) {
+          throw new NotFoundException('The table QR code is unavailable.');
+        }
+
         const table = await transaction.table.findFirst({
           where: {
             qrToken,
@@ -296,10 +349,46 @@ export class PublicMenuService {
               },
             },
           },
-          select: { id: true, hotelId: true },
+          select: TABLE_WITH_HOTEL,
         });
         if (!table) {
           throw new NotFoundException('The table QR code is unavailable.');
+        }
+        this.assertTableOpenForOrdering(table);
+
+        const activeRequest = await transaction.serviceRequest.findFirst({
+          where: {
+            hotelId: table.hotelId,
+            tableId: table.id,
+            type: dto.type,
+            isResolved: false,
+          },
+          select: { id: true },
+        });
+        if (activeRequest) {
+          throw new ConflictException(
+            'A similar request is already active for this table. Staff has been notified.',
+          );
+        }
+
+        const cooldownStart = new Date(Date.now() - 2 * 60 * 1000);
+        const recentResolvedRequest =
+          await transaction.serviceRequest.findFirst({
+            where: {
+              hotelId: table.hotelId,
+              tableId: table.id,
+              type: dto.type,
+              isResolved: true,
+              createdAt: { gte: cooldownStart },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { id: true },
+          });
+        if (recentResolvedRequest) {
+          throw new HttpException(
+            'Please wait a moment before sending this request again.',
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
         }
 
         const serviceRequest = await transaction.serviceRequest.create({
@@ -326,6 +415,16 @@ export class PublicMenuService {
       serviceRequest,
     );
     return serviceRequest;
+  }
+
+  private assertTableOpenForOrdering(
+    table: Prisma.TableGetPayload<{ select: typeof TABLE_WITH_HOTEL }>,
+  ): void {
+    if (table.hotel.requireTableUnlock && !table.isOpenForOrdering) {
+      throw new ForbiddenException(
+        'This table is not open for ordering yet. Please ask a staff member to unlock your table.',
+      );
+    }
   }
 }
 

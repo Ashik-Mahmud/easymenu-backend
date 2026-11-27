@@ -140,7 +140,7 @@ export class OrdersService {
       if (table) {
         const result = await transaction.table.updateMany({
           where: { id: table.id, hotelId, isActive: true },
-          data: { isOccupied: true },
+          data: { isOccupied: true, isOpenForOrdering: true },
         });
         if (!result.count) {
           throw new NotFoundException('Active hotel table not found.');
@@ -337,6 +337,15 @@ export class OrdersService {
   async pay(hotelId: string | null, id: string, dto: PayOrderDto) {
     if (!hotelId) throw new ForbiddenException('A hotel account is required.');
     const updated = await this.prisma.$transaction(async (transaction) => {
+      const lockedOrder = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT "id"
+        FROM "Order"
+        WHERE "id" = ${id}::uuid
+          AND "hotelId" = ${hotelId}::uuid
+        FOR UPDATE
+      `;
+      if (!lockedOrder.length) throw new NotFoundException('Order not found.');
+
       const order = await transaction.order.findFirst({
         where: { id, hotelId },
         select: {
@@ -351,6 +360,15 @@ export class OrdersService {
       if (!order) throw new NotFoundException('Order not found.');
       if (order.paymentStatus === PaymentStatus.PAID) {
         throw new BadRequestException('This order has already been paid.');
+      }
+      if (order.tableId) {
+        await transaction.$queryRaw<{ id: string }[]>`
+          SELECT "id"
+          FROM "Table"
+          WHERE "id" = ${order.tableId}::uuid
+            AND "hotelId" = ${hotelId}::uuid
+          FOR UPDATE
+        `;
       }
 
       const discount = dto.discount ?? order.discount;
@@ -376,6 +394,7 @@ export class OrdersService {
         hotelId,
         order.tableId,
         id,
+        true,
       );
       return updated;
     });
@@ -444,6 +463,7 @@ export class OrdersService {
     hotelId: string,
     tableId: string | null,
     excludeOrderId?: string,
+    closeOrdering = false,
   ) {
     if (!tableId) return;
     const unpaidOrders = await transaction.order.count({
@@ -458,7 +478,10 @@ export class OrdersService {
     if (!unpaidOrders) {
       await transaction.table.updateMany({
         where: { id: tableId, hotelId },
-        data: { isOccupied: false },
+        data: {
+          isOccupied: false,
+          ...(closeOrdering ? { isOpenForOrdering: false } : {}),
+        },
       });
     }
   }

@@ -42,3 +42,9 @@ export class UpdateTableDto {
   @IsBoolean()
   isActive?: boolean;
 }
+
+export class UpdateTableOrderingStatusDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  isOpenForOrdering!: boolean;
+}

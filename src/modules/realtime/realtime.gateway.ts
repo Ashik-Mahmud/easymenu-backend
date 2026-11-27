@@ -131,6 +131,10 @@ export class RealtimeGateway
       .emit('service-request:resolved', request);
   }
 
+  emitTableUpdated(hotelId: string, table: unknown): void {
+    this.server?.to(`hotel:${hotelId}`).emit('table:updated', table);
+  }
+
   private getToken(client: Socket): string | null {
     const authToken: unknown = client.handshake.auth?.token;
     const authorization = client.handshake.headers.authorization;

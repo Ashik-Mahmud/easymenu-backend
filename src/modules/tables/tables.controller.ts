@@ -25,7 +25,11 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { JwtPayload } from '../auth/auth.types';
-import { CreateTableDto, UpdateTableDto } from './dto/table.dto';
+import {
+  CreateTableDto,
+  UpdateTableDto,
+  UpdateTableOrderingStatusDto,
+} from './dto/table.dto';
 import { TablesService } from './tables.service';
 
 @ApiTags('Tables')
@@ -105,6 +109,37 @@ export class TablesController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.tablesService.regenerateQr(user.hotelId, id);
+  }
+
+  /** Open or close a table for customer ordering. */
+  @Patch(':id/ordering-status')
+  @Roles(Role.OWNER, Role.MANAGER, Role.WAITER)
+  @UseInterceptors(ActivityLogInterceptor)
+  @LogActivity({
+    action: LogAction.UPDATE,
+    entityType: 'Table',
+    details: (_req, res) => {
+      const data = res?.data ?? res;
+      return `Table ordering ${data?.isOpenForOrdering ? 'opened' : 'closed'}.`;
+    },
+    recordId: (req) => req.params.id,
+  })
+  @ApiOperation({ summary: 'Open or close customer ordering for a table' })
+  @ApiOkResponse({ description: 'Table ordering status updated.' })
+  @ApiResponse({
+    status: 404,
+    description: 'Active table not found for this hotel.',
+  })
+  updateOrderingStatus(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateTableOrderingStatusDto,
+  ) {
+    return this.tablesService.updateOrderingStatus(
+      user.hotelId,
+      id,
+      dto.isOpenForOrdering,
+    );
   }
 
   /** Deactivate a table while retaining historical order references. */

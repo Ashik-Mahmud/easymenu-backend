@@ -21,10 +21,10 @@ export class PublicOrderItemDto {
   @IsUUID()
   menuItemId!: string;
 
-  @ApiProperty({ example: 2, minimum: 1, maximum: 100 })
+  @ApiProperty({ example: 2, minimum: 1, maximum: 20 })
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(20)
   quantity!: number;
 }
 

@@ -27,6 +27,7 @@ export interface ActivityLogResponse {
   filename?: string;
   userId?: string;
   isAvailable?: boolean;
+  isOpenForOrdering?: boolean;
   data?: ActivityLogResponse;
   user?: ActivityLogResponse;
   hotel?: ActivityLogResponse;
