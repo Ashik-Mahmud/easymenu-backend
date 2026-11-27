@@ -39,7 +39,7 @@ export const appEnvSchema = z.object({
   DEFAULT_EMAIL: z.string().email('DEFAULT_EMAIL must be a valid email').default('ashikmamud187@gmail.com'),
   DEFAULT_NUMBER: z.string().trim().min(1, 'DEFAULT_NUMBER cannot be empty').default('01610849175'),
   SENDER_NAME: z.string().trim().min(1, 'SENDER_NAME cannot be empty').default('MillCloud'),
-  BREVO_API_KEY: z.string().trim().min(1, 'BREVO_API_KEY cannot be empty').default('adsfdfasdfasdfasdfasdfasdfasdfasdfasdfasdf'),
+  BREVO_API_KEY: z.string().trim().min(1, 'BREVO_API_KEY cannot be empty').default(''),
   SENDER_EMAIL: z.string().email('SENDER_EMAIL must be a valid email').default('xO9Y0@example.com'),
 });
 
