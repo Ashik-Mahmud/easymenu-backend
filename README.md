@@ -18,7 +18,7 @@ Customers simply scan a table/cabin-specific **QR Code** to browse the live digi
 ### Backend (Current Repository)
 - **Framework:** NestJS (Node.js & TypeScript)
 - **Database:** PostgreSQL
-- **ORM:** Prisma (`v8.0.0+` with `prisma.config.ts`)
+- **ORM:** Prisma Client `7.10.1` with the `@prisma/prisma7` CLI alias; Prisma Platform CLI `8.0.0-rc.36` remains configured for platform skills
 - **Authentication & Security:** JWT (`@nestjs/jwt`, Passport), Role-Based Access Control (RBAC), `bcrypt`
 - **Real-time Communication:** Socket.IO (Planned for Phase 4)
 
@@ -73,23 +73,23 @@ cp .env.example .env
 Example `.env`:
 ```env
 DATABASE_URL="postgresql://postgres:your_password@localhost:5432/easymenu?schema=public"
-JWT_SECRET="easymenu-super-secret-jwt-key-change-in-production"
+JWT_SECRET="easymenu-super-secret-jwt-key-change-in-prod"
 JWT_EXPIRES_IN="7d"
 PORT=5000
 ```
 
 ### 4. Generate Prisma Client & Run Migrations
 ```bash
-# Generate Prisma Client
-npx prisma generate
+# Generate Prisma Client (ORM CLI alias; use the Prisma 7 config)
+npx prisma7 generate --config prisma7.config.ts
 
 # Create database tables
-npx prisma migrate dev --name init_saas_schema
+npx prisma7 migrate dev --config prisma7.config.ts --name init_saas_schema
 ```
 
 ### 5. Seed Initial Data (Super Admin & Subscription Plans)
 ```bash
-npx prisma db seed
+npx prisma7 db seed --config prisma7.config.ts
 ```
 
 ### 6. Start the Development Server
@@ -102,7 +102,7 @@ The API server will run at `http://localhost:5000`.
 
 ## 🔑 Default Seeded Credentials & Plans
 
-After running `npx prisma db seed`, the following records are automatically created:
+After running `npx prisma7 db seed --config prisma7.config.ts`, the following records are automatically created:
 
 ### Super Admin Account
 - **Phone:** `01700000000`

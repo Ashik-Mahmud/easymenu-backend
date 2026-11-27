@@ -1,0 +1,288 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PlanBillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum Role {
+  SUPER_ADMIN
+  OWNER
+  MANAGER
+  CHEF
+  WAITER
+}
+
+enum ServiceRequestType {
+  CALL_WAITER
+  REQUEST_BILL
+  NEED_WATER
+  CLEAN_TABLE
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  SERVED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+}
+
+model SubscriptionPlan {
+  id            String         @id @default(uuid()) @db.Uuid
+  name          String         @unique
+  description   String?
+  monthlyPrice  Float
+  yearlyPrice   Float
+  maxTables     Int            @default(10)
+  maxStaff      Int            @default(5)
+  hasAnalytics  Boolean        @default(false)
+  isActive      Boolean        @default(true)
+  subscriptions Subscription[]
+  createdAt     DateTime       @default(now())
+}
+
+model Subscription {
+  id           String             @id @default(uuid()) @db.Uuid
+  hotelId      String             @unique @db.Uuid
+  planId       String             @db.Uuid
+  billingCycle PlanBillingCycle   @default(MONTHLY)
+  status       SubscriptionStatus @default(TRIALING)
+  startDate    DateTime           @default(now())
+  endDate      DateTime
+  updatedAt    DateTime           @updatedAt
+  hotel        Hotel              @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan   @relation(fields: [planId], references: [id])
+  payments     SaasPayment[]
+}
+
+model SaasPayment {
+  id             String       @id @default(uuid()) @db.Uuid
+  subscriptionId String       @db.Uuid
+  amount         Float
+  paymentMethod  String
+  transactionId  String?      @unique
+  status         String       @default("COMPLETED")
+  paidAt         DateTime     @default(now())
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+}
+
+model Hotel {
+  id              String           @id @default(uuid()) @db.Uuid
+  name            String
+  slogan          String?
+  slug            String           @unique
+  logoUrl         String?
+  address         String?
+  phone           String
+  currency        String           @default("BDT")
+  vatPercentage   Float            @default(0)
+  isActive        Boolean          @default(true)
+  subscription    Subscription?
+  users           User[]
+  tables          Table[]
+  categories      Category[]
+  menuItems       MenuItem[]
+  orders          Order[]
+  serviceRequests ServiceRequest[]
+  expenses        Expense[]
+  activityLogs    ActivityLog[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  deletedAt       DateTime?
+}
+
+model User {
+  id             String          @id @default(uuid()) @db.Uuid
+  hotelId        String?         @db.Uuid
+  name           String
+  phone          String          @unique
+  email          String?         @unique
+  password       String
+  role           Role            @default(OWNER)
+  baseSalary     Float           @default(0)
+  isActive       Boolean         @default(true)
+  hotel          Hotel?          @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  attendances    Attendance[]
+  salaryPayments SalaryPayment[]
+  activityLogs   ActivityLog[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  deletedAt      DateTime?
+}
+
+model Table {
+  id              String           @id @default(uuid()) @db.Uuid
+  hotelId         String           @db.Uuid
+  name            String
+  capacity        Int              @default(4)
+  qrToken         String           @unique @default(uuid())
+  isOccupied      Boolean          @default(false)
+  isActive        Boolean          @default(true)
+  hotel           Hotel            @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  orders          Order[]
+  serviceRequests ServiceRequest[]
+  createdAt       DateTime         @default(now())
+
+  @@index([hotelId])
+}
+
+model ServiceRequest {
+  id         String             @id @default(uuid()) @db.Uuid
+  hotelId    String             @db.Uuid
+  tableId    String             @db.Uuid
+  type       ServiceRequestType
+  isResolved Boolean            @default(false)
+  hotel      Hotel              @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  table      Table              @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  createdAt  DateTime           @default(now())
+
+  @@index([hotelId])
+  @@index([tableId])
+}
+
+model Category {
+  id        String     @id @default(uuid()) @db.Uuid
+  hotelId   String     @db.Uuid
+  name      String
+  sortOrder Int        @default(0)
+  isActive  Boolean    @default(true)
+  hotel     Hotel      @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  items     MenuItem[]
+
+  @@index([hotelId])
+}
+
+model MenuItem {
+  id              String      @id @default(uuid()) @db.Uuid
+  hotelId         String      @db.Uuid
+  categoryId      String      @db.Uuid
+  name            String
+  description     String?
+  price           Float
+  imageUrl        String?
+  preparationTime Int?
+  isAvailable     Boolean     @default(true)
+  hotel           Hotel       @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  category        Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  orderItems      OrderItem[]
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  deletedAt       DateTime?
+
+  @@index([hotelId])
+  @@index([categoryId])
+}
+
+model Order {
+  id            String        @id @default(uuid()) @db.Uuid
+  hotelId       String        @db.Uuid
+  tableId       String        @db.Uuid
+  invoiceNumber String
+  status        OrderStatus   @default(PENDING)
+  paymentStatus PaymentStatus @default(UNPAID)
+  paymentMethod String?
+  subTotal      Float
+  vatAmount     Float         @default(0)
+  discount      Float         @default(0)
+  grandTotal    Float
+  customerNote  String?
+  hotel         Hotel         @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  table         Table         @relation(fields: [tableId], references: [id])
+  items         OrderItem[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([hotelId])
+  @@index([tableId])
+}
+
+model OrderItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  orderId    String   @db.Uuid
+  menuItemId String   @db.Uuid
+  quantity   Int
+  unitPrice  Float
+  totalPrice Float
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+
+  @@index([orderId])
+  @@index([menuItemId])
+}
+
+model Expense {
+  id          String   @id @default(uuid()) @db.Uuid
+  hotelId     String   @db.Uuid
+  category    String
+  title       String
+  amount      Float
+  note        String?
+  expenseDate DateTime @default(now())
+  hotel       Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+
+  @@index([hotelId])
+}
+
+model Attendance {
+  id       String    @id @default(uuid()) @db.Uuid
+  userId   String    @db.Uuid
+  date     DateTime  @db.Date
+  status   String
+  checkIn  DateTime?
+  checkOut DateTime?
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+}
+
+model SalaryPayment {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  amount      Float
+  bonus       Float    @default(0)
+  deduction   Float    @default(0)
+  salaryMonth String
+  paidAt      DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, salaryMonth])
+}
+
+model ActivityLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  hotelId    String?  @db.Uuid
+  userId     String?  @db.Uuid
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  hotel      Hotel?   @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+
+  @@index([hotelId])
+  @@index([userId])
+}
