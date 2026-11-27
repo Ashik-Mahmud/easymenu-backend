@@ -97,6 +97,19 @@ npx prisma7 db seed --config prisma7.config.ts
 npm run start:dev
 ```
 The API server will run at `http://localhost:5000`.
+API routes use the `/api/v1` prefix; Swagger UI is available at
+`http://localhost:5000/api/docs`. Hotel registration and login are available at
+`POST /api/v1/auth/register-hotel` and `POST /api/v1/auth/login`; the current
+profile is at `GET /api/v1/auth/me`.
+
+### Current API modules
+
+The backend includes tenant-scoped hotel profiles, subscription plans and
+renewals, table/QR management, menu categories and items, public QR ordering
+and service requests, order and payment management, expenses and financial
+summaries, and staff, attendance, and salary management. Tenant resources are
+scoped to the authenticated user's hotel; public QR routes validate the table,
+hotel, and subscription before accepting requests.
 
 ---
 
@@ -122,10 +135,10 @@ After running `npx prisma7 db seed --config prisma7.config.ts`, the following re
 ## 🗺️ Development Roadmap
 
 - [x] **Phase 1:** Project Initialization, Prisma v8 Config, Complete SaaS Schema, Seed Script & Documentation
-- [ ] **Phase 2:** Hotel Onboarding (Auto 14-Day Free Trial), JWT Authentication, RBAC & Subscription Guards
-- [ ] **Phase 3:** Core CRUD APIs (Tables & QR Tokens, Categories, Menu Items with Stock Toggle, Public Menu View)
+- [x] **Phase 2:** Hotel Onboarding (Auto 14-Day Free Trial), JWT Authentication, RBAC & Subscription Guards
+- [x] **Phase 3:** Core APIs (Tables & QR Tokens, Categories, Menu Items with Stock Toggle, Public Menu, and QR Orders)
 - [ ] **Phase 4:** Real-time Order & Service Request Engine using WebSockets (Socket.IO)
-- [ ] **Phase 5:** Accounting (Expenses, Daily/Monthly Profit Reports) & HR (Attendance & Payroll) APIs
+- [x] **Phase 5:** Accounting (Expenses, Daily/Monthly Profit Reports) & HR (Attendance & Payroll) APIs
 - [ ] **Phase 6:** Next.js + Tailwind CSS Frontend (Customer QR Menu UI + Owner/Staff Dashboard + Super Admin Panel)
 
 ---

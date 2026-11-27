@@ -1,7 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
-import { Role } from '@prisma/client';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { JwtPayload } from '../auth.types';
@@ -15,7 +14,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: configService.getOrThrow<string>('JWT_ACCESS_SECRET'),
+      secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
     });
   }
 
@@ -31,18 +30,21 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         hotelId: true,
         phone: true,
         role: true,
-        hotel: { select: { isActive: true } },
+        hotel: { select: { isActive: true, deletedAt: true } },
       },
     });
 
-    if (!user || (user.hotelId && !user.hotel?.isActive)) {
+    if (
+      !user ||
+      (user.hotelId && (!user.hotel?.isActive || user.hotel.deletedAt !== null))
+    ) {
       throw new UnauthorizedException('The user account is unavailable.');
     }
 
     return {
       sub: user.id,
       hotelId: user.hotelId,
-      role: user.role as Role,
+      role: user.role,
       phone: user.phone,
     };
   }

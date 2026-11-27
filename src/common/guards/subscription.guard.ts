@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { Role, SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { SUBSCRIPTION_EXEMPT_KEY } from '../decorators/subscription-exempt.decorator';
 
 @Injectable()
 export class SubscriptionGuard implements CanActivate {
@@ -22,7 +23,11 @@ export class SubscriptionGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) {
+    const isSubscriptionExempt = this.reflector.getAllAndOverride<boolean>(
+      SUBSCRIPTION_EXEMPT_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (isPublic || isSubscriptionExempt) {
       return true;
     }
 

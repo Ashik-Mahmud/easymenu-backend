@@ -35,7 +35,7 @@ class EmailConfig {
     this.brevoClient = new BrevoClient({
       apiKey: process.env.BREVO_API_KEY!,
     });
-    this.senderName = process.env.SENDER_NAME || 'Allocate Team';
+    this.senderName = process.env.SENDER_NAME || 'EasyMenu Team';
     this.senderEmail = process.env.SENDER_EMAIL!;
   }
 
@@ -67,59 +67,44 @@ class EmailConfig {
   }
 
   async sendEmail(options: SendEmailOptions): Promise<any> {
-    try {
-      const emailPayload: Record<string, any> = {
-        subject: options.subject,
-        htmlContent: options.htmlContent,
-        textContent: options.textContent,
-        sender: {
-          name: this.senderName,
-          email: this.senderEmail,
-        },
-        to: this.normalizeRecipients(options.to),
-        cc: options.cc,
-        bcc: options.bcc,
-        replyTo: options.replyTo,
-        tags: options.tags,
-      };
+    const emailPayload: Record<string, any> = {
+      subject: options.subject,
+      htmlContent: options.htmlContent,
+      textContent: options.textContent,
+      sender: {
+        name: this.senderName,
+        email: this.senderEmail,
+      },
+      to: this.normalizeRecipients(options.to),
+      cc: options.cc,
+      bcc: options.bcc,
+      replyTo: options.replyTo,
+      tags: options.tags,
+    };
 
-      // Add template ID if provided
-      if (options.templateId) {
-        emailPayload.templateId = options.templateId;
-        emailPayload.params = options.params;
-        delete emailPayload.htmlContent;
-      }
-
-      // Add attachments if provided
-      if (options.attachment && options.attachment.length > 0) {
-        emailPayload.attachment = options.attachment.map((att) => ({
-          content: att.content.toString('base64'),
-          name: att.name,
-          type: att.type || 'application/octet-stream',
-        }));
-      }
-
-      const response =
-        await this.brevoClient.transactionalEmails.sendTransacEmail(
-          emailPayload,
-        );
-      return {
-        success: true,
-        messageId: response?.messageId,
-        data: response,
-      };
-    } catch (error: any) {
-      const errorMessage = error.message || 'Failed to send email';
-      const statusCode = error.status || 500;
-
-      console.error('Brevo Email Error:', {
-        message: errorMessage,
-        status: statusCode,
-        details: error.error,
-      });
-
-      
+    // Add template ID if provided
+    if (options.templateId) {
+      emailPayload.templateId = options.templateId;
+      emailPayload.params = options.params;
+      delete emailPayload.htmlContent;
     }
+
+    // Add attachments if provided
+    if (options.attachment && options.attachment.length > 0) {
+      emailPayload.attachment = options.attachment.map((att) => ({
+        content: att.content.toString('base64'),
+        name: att.name,
+        type: att.type || 'application/octet-stream',
+      }));
+    }
+
+    const response =
+      await this.brevoClient.transactionalEmails.sendTransacEmail(emailPayload);
+    return {
+      success: true,
+      messageId: response?.messageId,
+      data: response,
+    };
   }
 }
 
