@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { PATH_METADATA } from '@nestjs/common/constants';
 import { Role, SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
@@ -19,6 +20,19 @@ export class SubscriptionGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const controllerPath: unknown = Reflect.getMetadata(
+      PATH_METADATA,
+      context.getClass(),
+    );
+    if (
+      typeof controllerPath === 'string' &&
+      ['auth', 'subscriptions'].includes(
+        controllerPath.replace(/^\/+|\/+$/g, ''),
+      )
+    ) {
+      return true;
+    }
+
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),

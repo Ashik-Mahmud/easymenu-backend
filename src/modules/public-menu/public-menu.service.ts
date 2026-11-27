@@ -1,18 +1,21 @@
 import {
-    BadRequestException,
-    Injectable,
-    NotFoundException,
+  BadRequestException,
+  Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import {
-    OrderStatus,
-    PaymentStatus,
-    Prisma,
-    SubscriptionStatus,
+  OrderStatus,
+  OrderType,
+  PaymentStatus,
+  Prisma,
+  SubscriptionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { nextInvoiceNumber } from '../orders/order-invoice';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import {
-    CreatePublicOrderDto,
-    CreateServiceRequestDto,
+  CreatePublicOrderDto,
+  CreateServiceRequestDto,
 } from './dto/public-menu.dto';
 
 const TABLE_WITH_HOTEL = {
@@ -41,7 +44,10 @@ const TABLE_WITH_HOTEL = {
 
 @Injectable()
 export class PublicMenuService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtimeGateway: RealtimeGateway,
+  ) {}
 
   async getMenu(qrToken: string) {
     const table = await this.prisma.table.findFirst({
@@ -121,7 +127,7 @@ export class PublicMenuService {
       throw new BadRequestException('Each menu item may only appear once.');
     }
 
-    return this.prisma.$transaction(async (transaction) => {
+    const order = await this.prisma.$transaction(async (transaction) => {
       const table = await transaction.table.findFirst({
         where: {
           qrToken,
@@ -188,30 +194,19 @@ export class PublicMenuService {
         (subTotal * table.hotel.vatPercentage) / 100,
       );
       const grandTotal = roundMoney(subTotal + vatAmount);
-      const now = new Date();
-      const todayStart = new Date(
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+      const invoiceNumber = await nextInvoiceNumber(
+        transaction,
+        table.hotelId,
+        new Date(),
       );
-      const tomorrowStart = new Date(todayStart);
-      tomorrowStart.setUTCDate(tomorrowStart.getUTCDate() + 1);
-      const datePart = todayStart.toISOString().slice(0, 10).replace(/-/g, '');
-
-      // The advisory lock returns PostgreSQL void, which $queryRaw cannot deserialize.
-      await transaction.$executeRaw`
-        SELECT pg_advisory_xact_lock(hashtext(${table.hotelId}), hashtext(${datePart}))
-      `;
-      const dailyOrderCount = await transaction.order.count({
-        where: {
-          hotelId: table.hotelId,
-          createdAt: { gte: todayStart, lt: tomorrowStart },
-        },
-      });
-      const invoiceNumber = `${datePart}-${String(dailyOrderCount + 1).padStart(4, '0')}`;
 
       const order = await transaction.order.create({
         data: {
           hotelId: table.hotelId,
           tableId: table.id,
+          orderType: OrderType.DINE_IN,
+          customerName: dto.customerName?.trim() || null,
+          customerPhone: dto.customerPhone?.trim() || null,
           invoiceNumber,
           status: OrderStatus.PENDING,
           paymentStatus: PaymentStatus.UNPAID,
@@ -255,6 +250,8 @@ export class PublicMenuService {
       });
       return order;
     });
+    this.realtimeGateway.emitNewOrder(order.hotelId, order);
+    return order;
   }
 
   async getOrder(orderId: string) {
@@ -275,53 +272,60 @@ export class PublicMenuService {
   }
 
   async createServiceRequest(qrToken: string, dto: CreateServiceRequestDto) {
-    return this.prisma.$transaction(async (transaction) => {
-      const table = await transaction.table.findFirst({
-        where: {
-          qrToken,
-          isActive: true,
-          hotel: {
-            is: {
-              isActive: true,
-              deletedAt: null,
-              subscription: {
-                is: {
-                  status: {
-                    in: [
-                      SubscriptionStatus.ACTIVE,
-                      SubscriptionStatus.TRIALING,
-                    ],
+    const serviceRequest = await this.prisma.$transaction(
+      async (transaction) => {
+        const table = await transaction.table.findFirst({
+          where: {
+            qrToken,
+            isActive: true,
+            hotel: {
+              is: {
+                isActive: true,
+                deletedAt: null,
+                subscription: {
+                  is: {
+                    status: {
+                      in: [
+                        SubscriptionStatus.ACTIVE,
+                        SubscriptionStatus.TRIALING,
+                      ],
+                    },
+                    endDate: { gt: new Date() },
                   },
-                  endDate: { gt: new Date() },
                 },
               },
             },
           },
-        },
-        select: { id: true, hotelId: true },
-      });
-      if (!table) {
-        throw new NotFoundException('The table QR code is unavailable.');
-      }
+          select: { id: true, hotelId: true },
+        });
+        if (!table) {
+          throw new NotFoundException('The table QR code is unavailable.');
+        }
 
-      const serviceRequest = await transaction.serviceRequest.create({
-        data: {
-          hotelId: table.hotelId,
-          tableId: table.id,
-          type: dto.type,
-        },
-      });
-      await transaction.activityLog.create({
-        data: {
-          hotelId: table.hotelId,
-          action: 'CREATE',
-          entityType: 'ServiceRequest',
-          entityId: serviceRequest.id,
-          details: { type: serviceRequest.type, source: 'PUBLIC_QR' },
-        },
-      });
-      return serviceRequest;
-    });
+        const serviceRequest = await transaction.serviceRequest.create({
+          data: {
+            hotelId: table.hotelId,
+            tableId: table.id,
+            type: dto.type,
+          },
+        });
+        await transaction.activityLog.create({
+          data: {
+            hotelId: table.hotelId,
+            action: 'CREATE',
+            entityType: 'ServiceRequest',
+            entityId: serviceRequest.id,
+            details: { type: serviceRequest.type, source: 'PUBLIC_QR' },
+          },
+        });
+        return serviceRequest;
+      },
+    );
+    this.realtimeGateway.emitServiceRequest(
+      serviceRequest.hotelId,
+      serviceRequest,
+    );
+    return serviceRequest;
   }
 }
 

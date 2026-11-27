@@ -11,13 +11,17 @@ import { appConfig } from './config/app-config';
 import { appEnvSchema } from './config/app-config.schema';
 import { AccountingModule } from './modules/accounting/accounting.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { HealthModule } from './modules/health/health.module';
 import { HotelsModule } from './modules/hotels/hotels.module';
 import { HrModule } from './modules/hr/hr.module';
 import { MenuModule } from './modules/menu/menu.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { PublicMenuModule } from './modules/public-menu/public-menu.module';
+import { RealtimeModule } from './modules/realtime/realtime.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { TablesModule } from './modules/tables/tables.module';
+import { UploadsModule } from './modules/uploads/uploads.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -36,6 +40,7 @@ import { PrismaModule } from './prisma/prisma.module';
     }),
     PrismaModule,
     AuthModule,
+    RealtimeModule,
     HotelsModule,
     SubscriptionsModule,
     TablesModule,
@@ -44,6 +49,9 @@ import { PrismaModule } from './prisma/prisma.module';
     OrdersModule,
     AccountingModule,
     HrModule,
+    UploadsModule,
+    DashboardModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [

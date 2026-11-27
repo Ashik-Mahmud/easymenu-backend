@@ -49,6 +49,11 @@ enum PaymentStatus {
   PAID
 }
 
+enum OrderType {
+  DINE_IN
+  TAKEAWAY
+}
+
 enum LogAction {
   CREATE
   UPDATE
@@ -122,22 +127,34 @@ model Hotel {
 }
 
 model User {
-  id             String          @id @default(uuid()) @db.Uuid
-  hotelId        String?         @db.Uuid
-  name           String
-  phone          String          @unique
-  email          String?         @unique
-  password       String
-  role           Role            @default(OWNER)
-  baseSalary     Float           @default(0)
-  isActive       Boolean         @default(true)
-  hotel          Hotel?          @relation(fields: [hotelId], references: [id], onDelete: Cascade)
-  attendances    Attendance[]
-  salaryPayments SalaryPayment[]
-  activityLogs   ActivityLog[]
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  deletedAt      DateTime?
+  id               String          @id @default(uuid()) @db.Uuid
+  hotelId          String?         @db.Uuid
+  name             String
+  phone            String          @unique
+  email            String?         @unique
+  password         String
+  role             Role            @default(OWNER)
+  baseSalary       Float           @default(0)
+  isActive         Boolean         @default(true)
+  refreshTokenHash String?
+  hotel            Hotel?          @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  attendances      Attendance[]
+  salaryPayments   SalaryPayment[]
+  activityLogs     ActivityLog[]
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  deletedAt        DateTime?
+}
+
+model OtpCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  phone     String
+  codeHash  String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([phone])
 }
 
 model Table {
@@ -206,7 +223,10 @@ model MenuItem {
 model Order {
   id            String        @id @default(uuid()) @db.Uuid
   hotelId       String        @db.Uuid
-  tableId       String        @db.Uuid
+  tableId       String?       @db.Uuid
+  orderType     OrderType     @default(DINE_IN)
+  customerName  String?
+  customerPhone String?
   invoiceNumber String
   status        OrderStatus   @default(PENDING)
   paymentStatus PaymentStatus @default(UNPAID)
@@ -217,7 +237,7 @@ model Order {
   grandTotal    Float
   customerNote  String?
   hotel         Hotel         @relation(fields: [hotelId], references: [id], onDelete: Cascade)
-  table         Table         @relation(fields: [tableId], references: [id])
+  table         Table?        @relation(fields: [tableId], references: [id])
   items         OrderItem[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
@@ -280,17 +300,17 @@ model SalaryPayment {
 }
 
 model ActivityLog {
-  id         String   @id @default(uuid()) @db.Uuid
-  hotelId    String?  @db.Uuid
-  userId     String?  @db.Uuid
+  id         String    @id @default(uuid()) @db.Uuid
+  hotelId    String?   @db.Uuid
+  userId     String?   @db.Uuid
   action     LogAction
   entityType String
   entityId   String?
   details    Json?
   ipAddress  String?
-  hotel      Hotel?   @relation(fields: [hotelId], references: [id], onDelete: Cascade)
-  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-  createdAt  DateTime @default(now())
+  hotel      Hotel?    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt  DateTime  @default(now())
 
   @@index([hotelId])
   @@index([userId])

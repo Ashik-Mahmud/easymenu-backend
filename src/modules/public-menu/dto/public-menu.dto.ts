@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ServiceRequestType } from '@prisma/client';
 import {
@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -40,6 +41,23 @@ export class CreatePublicOrderDto {
   @IsString()
   @MaxLength(500)
   customerNote?: string;
+
+  @ApiPropertyOptional({ example: 'Nusrat Jahan', maxLength: 120 })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() || null : value,
+  )
+  @IsString()
+  @MaxLength(120)
+  customerName?: string | null;
+
+  @ApiPropertyOptional({ example: '+8801712345678' })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() || null : value,
+  )
+  @Matches(/^\+?[0-9]{8,15}$/)
+  customerPhone?: string | null;
 }
 
 export class CreateServiceRequestDto {

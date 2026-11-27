@@ -24,6 +24,7 @@ export interface ActivityLogResponse {
   title?: string;
   invoiceNumber?: string;
   grandTotal?: number;
+  filename?: string;
   userId?: string;
   isAvailable?: boolean;
   data?: ActivityLogResponse;

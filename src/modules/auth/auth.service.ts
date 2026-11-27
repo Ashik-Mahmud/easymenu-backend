@@ -1,14 +1,21 @@
 import {
-    Injectable,
-    InternalServerErrorException,
-    UnauthorizedException
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Prisma, Role, SubscriptionStatus } from '@prisma/client';
+import { LogAction, Prisma, Role, SubscriptionStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { randomInt } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SmsService } from '../../common/services/sms.service';
 import { JwtPayload } from './auth.types';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RegisterHotelDto } from './dto/register-hotel.dto';
 
 const TRIAL_LENGTH_DAYS = 14;
@@ -18,7 +25,8 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
-  ) { }
+    private readonly smsService: SmsService,
+  ) {}
 
   // Register a hotel and its owner, and start a 14-day free trial subscription.
   async registerHotel(dto: RegisterHotelDto) {
@@ -98,7 +106,6 @@ export class AuthService {
         },
       });
 
-
       return { hotel, user, subscription };
     });
 
@@ -166,10 +173,215 @@ export class AuthService {
       phone: user.phone,
     };
 
-    return {
-      accessToken: await this.jwtService.signAsync(payload),
-      user: profile,
+    const tokens = await this.issueTokens(payload);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { refreshTokenHash: await bcrypt.hash(tokens.refreshToken, 12) },
+    });
+
+    return { ...tokens, user: profile };
+  }
+
+  async changePassword(userId: string, dto: ChangePasswordDto): Promise<void> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, isActive: true, deletedAt: null },
+      select: { id: true, password: true },
+    });
+    if (!user || !(await bcrypt.compare(dto.currentPassword, user.password))) {
+      throw new UnauthorizedException('Current password is incorrect.');
+    }
+
+    const password = await bcrypt.hash(dto.newPassword, 12);
+    const result = await this.prisma.user.updateMany({
+      where: {
+        id: user.id,
+        password: user.password,
+        isActive: true,
+        deletedAt: null,
+      },
+      data: { password, refreshTokenHash: null },
+    });
+    if (!result.count) {
+      throw new UnauthorizedException('The user account is unavailable.');
+    }
+  }
+
+  async refreshTokens(dto: RefreshTokenDto) {
+    let payload: JwtPayload;
+    try {
+      payload = await this.jwtService.verifyAsync<JwtPayload>(dto.refreshToken);
+    } catch {
+      throw new UnauthorizedException('Invalid refresh token.');
+    }
+    if (
+      payload.tokenType !== 'refresh' ||
+      typeof payload.sub !== 'string' ||
+      typeof payload.phone !== 'string'
+    ) {
+      throw new UnauthorizedException('Invalid refresh token.');
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { id: payload.sub, isActive: true, deletedAt: null },
+      select: {
+        id: true,
+        hotelId: true,
+        name: true,
+        phone: true,
+        email: true,
+        role: true,
+        isActive: true,
+        refreshTokenHash: true,
+        hotel: { select: { isActive: true, deletedAt: true } },
+      },
+    });
+    if (
+      !user?.refreshTokenHash ||
+      user.hotelId !== payload.hotelId ||
+      (user.hotelId &&
+        (!user.hotel?.isActive || user.hotel.deletedAt !== null)) ||
+      !(await bcrypt.compare(dto.refreshToken, user.refreshTokenHash))
+    ) {
+      throw new UnauthorizedException('Invalid refresh token.');
+    }
+
+    const currentPayload: JwtPayload = {
+      sub: user.id,
+      hotelId: user.hotelId,
+      role: user.role,
+      phone: user.phone,
     };
+    const tokens = await this.issueTokens(currentPayload);
+    const refreshTokenHash = await bcrypt.hash(tokens.refreshToken, 12);
+    const rotated = await this.prisma.$transaction(async (transaction) => {
+      const result = await transaction.user.updateMany({
+        where: {
+          id: user.id,
+          refreshTokenHash: user.refreshTokenHash,
+          isActive: true,
+          deletedAt: null,
+        },
+        data: { refreshTokenHash },
+      });
+      if (result.count) {
+        await transaction.activityLog.create({
+          data: {
+            userId: user.id,
+            hotelId: user.hotelId,
+            action: LogAction.UPDATE,
+            entityType: 'User',
+            entityId: user.id,
+            details: { type: 'REFRESH_TOKEN_ROTATED' },
+          },
+        });
+      }
+      return result;
+    });
+    if (!rotated.count) {
+      throw new UnauthorizedException('Invalid refresh token.');
+    }
+
+    return tokens;
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto): Promise<{ message: string }> {
+    const phone = dto.phone.trim();
+    const user = await this.prisma.user.findFirst({
+      where: { phone, isActive: true, deletedAt: null },
+      select: { id: true, hotelId: true },
+    });
+    if (user) {
+      const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
+      const codeHash = await bcrypt.hash(otp, 12);
+      const now = new Date();
+      await this.prisma.$transaction([
+        this.prisma.otpCode.updateMany({
+          where: { phone, usedAt: null },
+          data: { usedAt: now },
+        }),
+        this.prisma.otpCode.create({
+          data: {
+            phone,
+            codeHash,
+            expiresAt: new Date(now.getTime() + 5 * 60 * 1000),
+          },
+        }),
+        this.prisma.activityLog.create({
+          data: {
+            userId: user.id,
+            hotelId: user.hotelId,
+            action: LogAction.UPDATE,
+            entityType: 'User',
+            entityId: user.id,
+            details: { type: 'PASSWORD_RESET_OTP_REQUESTED' },
+          },
+        }),
+      ]);
+      await this.smsService.sendOtp(phone, otp);
+    }
+
+    return {
+      message:
+        'If an account exists with this phone number, an OTP has been sent.',
+    };
+  }
+
+  async resetPassword(dto: ResetPasswordDto): Promise<void> {
+    const phone = dto.phone.trim();
+    const now = new Date();
+    const otp = await this.prisma.otpCode.findFirst({
+      where: { phone, usedAt: null, expiresAt: { gt: now } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, codeHash: true },
+    });
+    if (!otp || !(await bcrypt.compare(dto.otp, otp.codeHash))) {
+      throw new BadRequestException('The OTP is invalid or expired.');
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { phone, isActive: true, deletedAt: null },
+      select: { id: true, hotelId: true },
+    });
+    if (!user) {
+      throw new BadRequestException('The OTP is invalid or expired.');
+    }
+    const password = await bcrypt.hash(dto.newPassword, 12);
+    await this.prisma.$transaction(async (transaction) => {
+      const used = await transaction.otpCode.updateMany({
+        where: { id: otp.id, usedAt: null, expiresAt: { gt: now } },
+        data: { usedAt: now },
+      });
+      if (!used.count) {
+        throw new BadRequestException('The OTP is invalid or expired.');
+      }
+
+      const updated = await transaction.user.updateMany({
+        where: { id: user.id, isActive: true, deletedAt: null },
+        data: { password, refreshTokenHash: null },
+      });
+      if (!updated.count) {
+        throw new BadRequestException('The OTP is invalid or expired.');
+      }
+      await transaction.activityLog.create({
+        data: {
+          userId: user.id,
+          hotelId: user.hotelId,
+          action: LogAction.UPDATE,
+          entityType: 'User',
+          entityId: user.id,
+          details: { type: 'PASSWORD_RESET' },
+        },
+      });
+    });
+  }
+
+  private async issueTokens(payload: JwtPayload) {
+    const refreshPayload: JwtPayload = { ...payload, tokenType: 'refresh' };
+    const [accessToken, refreshToken] = await Promise.all([
+      this.jwtService.signAsync(payload),
+      this.jwtService.signAsync(refreshPayload, { expiresIn: '7d' }),
+    ]);
+    return { accessToken, refreshToken };
   }
 
   async getMe(userId: string) {
@@ -235,17 +447,17 @@ export class AuthService {
       user: profile,
       hotel: hotel
         ? {
-          id: hotel.id,
-          name: hotel.name,
-          slogan: hotel.slogan,
-          slug: hotel.slug,
-          logoUrl: hotel.logoUrl,
-          address: hotel.address,
-          phone: hotel.phone,
-          currency: hotel.currency,
-          vatPercentage: hotel.vatPercentage,
-          isActive: hotel.isActive,
-        }
+            id: hotel.id,
+            name: hotel.name,
+            slogan: hotel.slogan,
+            slug: hotel.slug,
+            logoUrl: hotel.logoUrl,
+            address: hotel.address,
+            phone: hotel.phone,
+            currency: hotel.currency,
+            vatPercentage: hotel.vatPercentage,
+            isActive: hotel.isActive,
+          }
         : null,
       subscription: hasCurrentSubscription ? subscription : null,
     };

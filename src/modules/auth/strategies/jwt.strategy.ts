@@ -19,6 +19,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload): Promise<JwtPayload> {
+    if (payload.tokenType === 'refresh') {
+      throw new UnauthorizedException(
+        'A refresh token cannot authenticate requests.',
+      );
+    }
+
     const user = await this.prisma.user.findFirst({
       where: {
         id: payload.sub,

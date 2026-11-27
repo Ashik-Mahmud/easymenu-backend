@@ -5,11 +5,13 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
   Query,
   UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiResponse,
@@ -22,6 +24,8 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { JwtPayload } from '../auth/auth.types';
 import {
+  AddOrderItemsDto,
+  CreateOrderDto,
   OrderQueryDto,
   PayOrderDto,
   ServiceRequestQueryDto,
@@ -34,6 +38,30 @@ import { OrdersService } from './orders.service';
 @Controller('orders')
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
+
+  /** Create a tenant-owned dine-in or takeaway order from the POS. */
+  @Post()
+  @Roles(Role.OWNER, Role.MANAGER, Role.WAITER)
+  @UseInterceptors(ActivityLogInterceptor)
+  @LogActivity({
+    action: LogAction.CREATE,
+    entityType: 'Order',
+    details: (req, res) => {
+      const data = res?.data ?? res;
+      return `POS order ${data?.invoiceNumber ?? 'created'} placed.`;
+    },
+    recordId: (_req, res) => (res?.data ?? res)?.id,
+  })
+  @ApiOperation({ summary: 'Create a dine-in or takeaway order' })
+  @ApiCreatedResponse({ description: 'Order created.' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid order type, table, or order items.',
+  })
+  @ApiResponse({ status: 404, description: 'Hotel or active table not found.' })
+  create(@CurrentUser() user: JwtPayload, @Body() dto: CreateOrderDto) {
+    return this.ordersService.create(user.hotelId, dto);
+  }
 
   /** List tenant orders with status, payment, table, and date filters. */
   @Get()
@@ -117,6 +145,34 @@ export class OrdersController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.ordersService.getOne(user.hotelId, id);
+  }
+
+  /** Add available items to a running unpaid order. */
+  @Post(':id/items')
+  @Roles(Role.OWNER, Role.MANAGER, Role.WAITER)
+  @UseInterceptors(ActivityLogInterceptor)
+  @LogActivity({
+    action: LogAction.UPDATE,
+    entityType: 'Order',
+    details: (req, res) => {
+      const data = res?.data ?? res;
+      return `Items added to order ${data?.invoiceNumber ?? req.params.id}.`;
+    },
+    recordId: (req) => req.params.id,
+  })
+  @ApiOperation({ summary: 'Add items to a running order' })
+  @ApiCreatedResponse({ description: 'Items added and totals recalculated.' })
+  @ApiResponse({
+    status: 400,
+    description: 'Order is closed/paid or an item is unavailable.',
+  })
+  @ApiResponse({ status: 404, description: 'Order not found.' })
+  addItems(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AddOrderItemsDto,
+  ) {
+    return this.ordersService.addItems(user.hotelId, id, dto);
   }
 
   /** Mark a tenant service request as resolved. */

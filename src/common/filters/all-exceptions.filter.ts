@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Response } from 'express';
+import { MulterError } from 'multer';
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -31,9 +32,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
           message = responseBody.message.join(', ');
         }
       }
-    } else if (
-      exception instanceof Prisma.PrismaClientKnownRequestError
-    ) {
+    } else if (exception instanceof MulterError) {
+      statusCode =
+        exception.code === 'LIMIT_FILE_SIZE'
+          ? HttpStatus.PAYLOAD_TOO_LARGE
+          : HttpStatus.BAD_REQUEST;
+      error = exception.code;
+      message =
+        exception.code === 'LIMIT_FILE_SIZE'
+          ? 'Uploaded file exceeds the 2 MB limit.'
+          : 'Invalid multipart upload.';
+    } else if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       error = 'PrismaError';
 
       switch (exception.code) {
@@ -41,7 +50,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
           statusCode = HttpStatus.CONFLICT;
           const target = exception.meta?.target;
           const fields = Array.isArray(target)
-            ? target.filter((field): field is string => typeof field === 'string')
+            ? target.filter(
+                (field): field is string => typeof field === 'string',
+              )
             : [];
           message = fields.length
             ? `A record with this ${fields.join(', ')} already exists`

@@ -5,4 +5,5 @@ export interface JwtPayload {
   hotelId: string | null;
   role: Role;
   phone: string;
+  tokenType?: 'refresh';
 }

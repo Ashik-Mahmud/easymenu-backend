@@ -4,10 +4,15 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
+import { OrderStatus, OrderType, PaymentStatus, Prisma } from '@prisma/client';
 import { paginated } from '../../common/utils/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { nextInvoiceNumber } from './order-invoice';
 import {
+  AddOrderItemsDto,
+  CreateOrderDto,
+  OrderItemInputDto,
   OrderQueryDto,
   PayOrderDto,
   ServiceRequestQueryDto,
@@ -16,6 +21,9 @@ import {
 const ORDER_DETAILS = {
   id: true,
   invoiceNumber: true,
+  orderType: true,
+  customerName: true,
+  customerPhone: true,
   status: true,
   paymentStatus: true,
   paymentMethod: true,
@@ -49,7 +57,101 @@ const STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtimeGateway: RealtimeGateway,
+  ) {}
+
+  async create(hotelId: string | null, dto: CreateOrderDto) {
+    if (!hotelId) throw new ForbiddenException('A hotel account is required.');
+
+    const tableId = dto.tableId?.trim() || null;
+    if (dto.orderType === OrderType.DINE_IN && !tableId) {
+      throw new BadRequestException('A table is required for dine-in orders.');
+    }
+    if (dto.orderType === OrderType.TAKEAWAY && tableId) {
+      throw new BadRequestException('Takeaway orders cannot have a table.');
+    }
+    const quantities = aggregateItemQuantities(dto.items);
+
+    const order = await this.prisma.$transaction(async (transaction) => {
+      const hotel = await transaction.hotel.findFirst({
+        where: { id: hotelId, isActive: true, deletedAt: null },
+        select: { vatPercentage: true },
+      });
+      if (!hotel) throw new NotFoundException('Hotel not found.');
+
+      const table = tableId
+        ? await transaction.table.findFirst({
+            where: { id: tableId, hotelId, isActive: true },
+            select: { id: true },
+          })
+        : null;
+      if (dto.orderType === OrderType.DINE_IN && !table) {
+        throw new NotFoundException('Active hotel table not found.');
+      }
+
+      const menuItems = await findAvailableMenuItems(
+        transaction,
+        hotelId,
+        quantities,
+      );
+      const orderItems = Array.from(quantities.entries()).map(
+        ([menuItemId, quantity]) => {
+          const menuItem = menuItems.get(menuItemId);
+          if (!menuItem) {
+            throw new BadRequestException(
+              'One or more items are unavailable or do not belong to this hotel.',
+            );
+          }
+          return {
+            menuItemId,
+            quantity,
+            unitPrice: menuItem.price,
+            totalPrice: roundMoney(menuItem.price * quantity),
+          };
+        },
+      );
+      const subTotal = roundMoney(
+        orderItems.reduce((sum, item) => sum + item.totalPrice, 0),
+      );
+      const vatAmount = roundMoney((subTotal * hotel.vatPercentage) / 100);
+      const invoiceNumber = await nextInvoiceNumber(
+        transaction,
+        hotelId,
+        new Date(),
+      );
+      const created = await transaction.order.create({
+        data: {
+          hotelId,
+          tableId: table?.id ?? null,
+          orderType: dto.orderType,
+          customerName: dto.customerName?.trim() || null,
+          customerPhone: dto.customerPhone?.trim() || null,
+          customerNote: dto.customerNote?.trim() || null,
+          invoiceNumber,
+          subTotal,
+          vatAmount,
+          grandTotal: roundMoney(subTotal + vatAmount),
+          items: { create: orderItems },
+        },
+        select: ORDER_DETAILS,
+      });
+      if (table) {
+        const result = await transaction.table.updateMany({
+          where: { id: table.id, hotelId, isActive: true },
+          data: { isOccupied: true },
+        });
+        if (!result.count) {
+          throw new NotFoundException('Active hotel table not found.');
+        }
+      }
+      return created;
+    });
+
+    this.realtimeGateway.emitNewOrder(hotelId, order);
+    return order;
+  }
 
   async list(hotelId: string | null, query: OrderQueryDto) {
     if (!hotelId) throw new ForbiddenException('A hotel account is required.');
@@ -93,9 +195,116 @@ export class OrdersService {
     return order;
   }
 
+  async addItems(hotelId: string | null, id: string, dto: AddOrderItemsDto) {
+    if (!hotelId) throw new ForbiddenException('A hotel account is required.');
+    const quantities = aggregateItemQuantities(dto.items);
+
+    const updated = await this.prisma.$transaction(async (transaction) => {
+      const lockedOrder = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT "id"
+        FROM "Order"
+        WHERE "id" = ${id}::uuid AND "hotelId" = ${hotelId}::uuid
+        FOR UPDATE
+      `;
+      if (!lockedOrder.length) throw new NotFoundException('Order not found.');
+
+      const order = await transaction.order.findFirst({
+        where: { id, hotelId },
+        select: {
+          id: true,
+          status: true,
+          paymentStatus: true,
+          discount: true,
+          hotel: { select: { vatPercentage: true } },
+        },
+      });
+      if (!order) throw new NotFoundException('Order not found.');
+      if (
+        order.status === OrderStatus.COMPLETED ||
+        order.status === OrderStatus.CANCELLED ||
+        order.paymentStatus === PaymentStatus.PAID
+      ) {
+        throw new BadRequestException(
+          'Items cannot be added to a completed, cancelled, or paid order.',
+        );
+      }
+
+      const menuItems = await findAvailableMenuItems(
+        transaction,
+        hotelId,
+        quantities,
+      );
+      const existingItems = await transaction.orderItem.findMany({
+        where: { orderId: id, menuItemId: { in: [...quantities.keys()] } },
+        select: { id: true, menuItemId: true, quantity: true, unitPrice: true },
+      });
+
+      for (const [menuItemId, quantity] of quantities) {
+        const menuItem = menuItems.get(menuItemId);
+        if (!menuItem) {
+          throw new BadRequestException(
+            'One or more items are unavailable or do not belong to this hotel.',
+          );
+        }
+        const matchingLine = existingItems.find(
+          (item) =>
+            item.menuItemId === menuItemId && item.unitPrice === menuItem.price,
+        );
+        if (matchingLine) {
+          const newQuantity = matchingLine.quantity + quantity;
+          await transaction.orderItem.update({
+            where: { id: matchingLine.id },
+            data: {
+              quantity: newQuantity,
+              totalPrice: roundMoney(menuItem.price * newQuantity),
+            },
+          });
+        } else {
+          await transaction.orderItem.create({
+            data: {
+              orderId: id,
+              menuItemId,
+              quantity,
+              unitPrice: menuItem.price,
+              totalPrice: roundMoney(menuItem.price * quantity),
+            },
+          });
+        }
+      }
+
+      const lineItems = await transaction.orderItem.findMany({
+        where: { orderId: id },
+        select: { totalPrice: true },
+      });
+      const subTotal = roundMoney(
+        lineItems.reduce((sum, item) => sum + item.totalPrice, 0),
+      );
+      const vatAmount = roundMoney(
+        (subTotal * order.hotel.vatPercentage) / 100,
+      );
+      const discount = Math.min(
+        order.discount,
+        roundMoney(subTotal + vatAmount),
+      );
+      return transaction.order.update({
+        where: { id },
+        data: {
+          subTotal,
+          vatAmount,
+          discount,
+          grandTotal: Math.max(0, roundMoney(subTotal + vatAmount - discount)),
+        },
+        select: ORDER_DETAILS,
+      });
+    });
+
+    this.realtimeGateway.emitOrderUpdated(hotelId, updated);
+    return updated;
+  }
+
   async updateStatus(hotelId: string | null, id: string, status: OrderStatus) {
     if (!hotelId) throw new ForbiddenException('A hotel account is required.');
-    return this.prisma.$transaction(async (transaction) => {
+    const updated = await this.prisma.$transaction(async (transaction) => {
       const current = await transaction.order.findFirst({
         where: { id, hotelId },
         select: { id: true, status: true, tableId: true },
@@ -121,11 +330,13 @@ export class OrdersService {
       }
       return updated;
     });
+    this.realtimeGateway.emitOrderUpdated(hotelId, updated);
+    return updated;
   }
 
   async pay(hotelId: string | null, id: string, dto: PayOrderDto) {
     if (!hotelId) throw new ForbiddenException('A hotel account is required.');
-    return this.prisma.$transaction(async (transaction) => {
+    const updated = await this.prisma.$transaction(async (transaction) => {
       const order = await transaction.order.findFirst({
         where: { id, hotelId },
         select: {
@@ -168,6 +379,8 @@ export class OrdersService {
       );
       return updated;
     });
+    this.realtimeGateway.emitOrderUpdated(hotelId, updated);
+    return updated;
   }
 
   async listServiceRequests(
@@ -212,7 +425,7 @@ export class OrdersService {
     if (!result.count) {
       throw new NotFoundException('Service request not found.');
     }
-    return this.prisma.serviceRequest.findFirstOrThrow({
+    const request = await this.prisma.serviceRequest.findFirstOrThrow({
       where: { id, hotelId },
       select: {
         id: true,
@@ -222,14 +435,17 @@ export class OrdersService {
         table: { select: { id: true, name: true } },
       },
     });
+    this.realtimeGateway.emitServiceRequestResolved(hotelId, request);
+    return request;
   }
 
   private async releaseTableWhenSettled(
     transaction: Prisma.TransactionClient,
     hotelId: string,
-    tableId: string,
+    tableId: string | null,
     excludeOrderId?: string,
   ) {
+    if (!tableId) return;
     const unpaidOrders = await transaction.order.count({
       where: {
         hotelId,
@@ -246,6 +462,38 @@ export class OrdersService {
       });
     }
   }
+}
+
+async function findAvailableMenuItems(
+  transaction: Prisma.TransactionClient,
+  hotelId: string,
+  quantities: Map<string, number>,
+) {
+  const rows = await transaction.menuItem.findMany({
+    where: {
+      id: { in: [...quantities.keys()] },
+      hotelId,
+      deletedAt: null,
+      isAvailable: true,
+      category: { is: { hotelId, isActive: true } },
+    },
+    select: { id: true, price: true },
+  });
+  return new Map(rows.map((item) => [item.id, item]));
+}
+
+function aggregateItemQuantities(items: OrderItemInputDto[]) {
+  const quantities = new Map<string, number>();
+  for (const item of items) {
+    const quantity = (quantities.get(item.menuItemId) ?? 0) + item.quantity;
+    if (quantity > 100) {
+      throw new BadRequestException(
+        'The combined quantity for a menu item cannot exceed 100.',
+      );
+    }
+    quantities.set(item.menuItemId, quantity);
+  }
+  return quantities;
 }
 
 function dateFilter(startDate?: string, endDate?: string) {
