@@ -2,9 +2,12 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import * as request from 'supertest';
 import { App } from 'supertest/types';
+import { JwtService } from '@nestjs/jwt';
+import { Role } from '@prisma/client';
 import { AppModule } from './../src/app.module';
 import { ResponseInterceptor } from '../src/common/interceptors/response.interceptor';
 import { setupSwagger } from '../src/config/swagger.config';
+import { PrismaService } from '../src/prisma/prisma.service';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -60,5 +63,39 @@ describe('AppController (e2e)', () => {
         true,
       );
     }
+  });
+
+  it('returns a 403 promptly when an owner calls a super-admin endpoint', async () => {
+    const userId = 'c32ed4e8-a951-4b9e-98ec-925d4c61cb12';
+    const hotelId = '781f4069-23d0-41f2-b965-93372c857288';
+    const prisma = app.get(PrismaService);
+    jest.spyOn(prisma.user, 'findFirst').mockResolvedValue({
+      id: userId,
+      hotelId,
+      phone: '+8801712345678',
+      role: Role.OWNER,
+      hotel: { isActive: true, deletedAt: null },
+    } as never);
+
+    const token = app.get(JwtService).sign({
+      sub: userId,
+      hotelId,
+      role: Role.OWNER,
+      phone: '+8801712345678',
+    });
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/hotels')
+      .set('Authorization', `Bearer ${token}`)
+      .timeout({ response: 2000 })
+      .expect(403);
+    const payload = JSON.parse(response.text) as {
+      statusCode: number;
+      message: string;
+    };
+
+    expect(payload).toMatchObject({
+      statusCode: 403,
+      message: 'You do not have permission to access this resource.',
+    });
   });
 });

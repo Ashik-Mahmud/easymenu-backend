@@ -115,6 +115,7 @@ export class AuthService {
     };
   }
 
+  // Authenticate a user with a phone number and password.
   async login(dto: LoginDto) {
     const phone = dto.phone.trim();
     const user = await this.prisma.user.findFirst({

@@ -1,4 +1,9 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import {
+    CanActivate,
+    ExecutionContext,
+    ForbiddenException,
+    Injectable,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
 import { ROLES_KEY } from '../decorators/roles.decorator';
@@ -21,6 +26,12 @@ export class RolesGuard implements CanActivate {
     }>();
     const role = request.user?.role;
 
-    return role === Role.SUPER_ADMIN || (role !== undefined && roles.includes(role));
+    if (role === Role.SUPER_ADMIN || (role && roles.includes(role))) {
+      return true;
+    }
+
+    throw new ForbiddenException(
+      'You do not have permission to access this resource.',
+    );
   }
 }

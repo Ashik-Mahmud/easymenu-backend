@@ -1,26 +1,28 @@
 import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Patch,
-  Query,
-  UseInterceptors,
+    Body,
+    Controller,
+    Get,
+    Param,
+    ParseUUIDPipe,
+    Patch,
+    Query,
+    UseGuards,
+    UseInterceptors,
 } from '@nestjs/common';
 import {
-  ApiBearerAuth,
-  ApiOkResponse,
-  ApiOperation,
-  ApiResponse,
-  ApiTags,
+    ApiBearerAuth,
+    ApiOkResponse,
+    ApiOperation,
+    ApiResponse,
+    ApiTags,
 } from '@nestjs/swagger';
 import { LogAction, Role } from '@prisma/client';
-import { ActivityLogInterceptor } from '../../common/interceptors/activity-log.interceptor';
 import { LogActivity } from '../../common/decorators/activity-log.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { PaginationDto } from '../../common/dto/pagination.dto';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { ActivityLogInterceptor } from '../../common/interceptors/activity-log.interceptor';
 import { JwtPayload } from '../auth/auth.types';
 import { UpdateHotelDto, UpdateHotelStatusDto } from './dto/hotel.dto';
 import { HotelsService } from './hotels.service';
@@ -28,6 +30,7 @@ import { HotelsService } from './hotels.service';
 @ApiTags('Hotels')
 @ApiBearerAuth('JWT-auth')
 @Controller('hotels')
+@UseGuards(RolesGuard)
 export class HotelsController {
   constructor(private readonly hotelsService: HotelsService) {}
 

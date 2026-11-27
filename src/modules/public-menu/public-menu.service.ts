@@ -1,18 +1,18 @@
 import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
+    BadRequestException,
+    Injectable,
+    NotFoundException,
 } from '@nestjs/common';
 import {
-  OrderStatus,
-  PaymentStatus,
-  Prisma,
-  SubscriptionStatus,
+    OrderStatus,
+    PaymentStatus,
+    Prisma,
+    SubscriptionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
-  CreatePublicOrderDto,
-  CreateServiceRequestDto,
+    CreatePublicOrderDto,
+    CreateServiceRequestDto,
 } from './dto/public-menu.dto';
 
 const TABLE_WITH_HOTEL = {
@@ -196,7 +196,8 @@ export class PublicMenuService {
       tomorrowStart.setUTCDate(tomorrowStart.getUTCDate() + 1);
       const datePart = todayStart.toISOString().slice(0, 10).replace(/-/g, '');
 
-      await transaction.$queryRaw`
+      // The advisory lock returns PostgreSQL void, which $queryRaw cannot deserialize.
+      await transaction.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtext(${table.hotelId}), hashtext(${datePart}))
       `;
       const dailyOrderCount = await transaction.order.count({
