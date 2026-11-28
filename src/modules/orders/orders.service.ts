@@ -1,22 +1,22 @@
 import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
+    BadRequestException,
+    ForbiddenException,
+    Injectable,
+    NotFoundException,
 } from '@nestjs/common';
 import { OrderStatus, OrderType, PaymentStatus, Prisma } from '@prisma/client';
 import { paginated } from '../../common/utils/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { nextInvoiceNumber } from './order-invoice';
 import {
-  AddOrderItemsDto,
-  CreateOrderDto,
-  OrderItemInputDto,
-  OrderQueryDto,
-  PayOrderDto,
-  ServiceRequestQueryDto,
+    AddOrderItemsDto,
+    CreateOrderDto,
+    OrderItemInputDto,
+    OrderQueryDto,
+    PayOrderDto,
+    ServiceRequestQueryDto,
 } from './dto/order.dto';
+import { nextInvoiceNumber } from './order-invoice';
 
 const ORDER_DETAILS = {
   id: true,
@@ -60,7 +60,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtimeGateway: RealtimeGateway,
-  ) {}
+  ) { }
 
   async create(hotelId: string | null, dto: CreateOrderDto) {
     if (!hotelId) throw new ForbiddenException('A hotel account is required.');
@@ -83,9 +83,9 @@ export class OrdersService {
 
       const table = tableId
         ? await transaction.table.findFirst({
-            where: { id: tableId, hotelId, isActive: true },
-            select: { id: true },
-          })
+          where: { id: tableId, hotelId, isActive: true },
+          select: { id: true },
+        })
         : null;
       if (dto.orderType === OrderType.DINE_IN && !table) {
         throw new NotFoundException('Active hotel table not found.');
@@ -164,11 +164,11 @@ export class OrdersService {
       ...(query.tableId ? { tableId: query.tableId } : {}),
       ...(query.search
         ? {
-            invoiceNumber: {
-              contains: query.search.trim(),
-              mode: 'insensitive',
-            },
-          }
+          invoiceNumber: {
+            contains: query.search.trim(),
+            mode: 'insensitive',
+          },
+        }
         : {}),
       ...dateFilter(query.startDate, query.endDate),
     };
@@ -307,7 +307,7 @@ export class OrdersService {
     const updated = await this.prisma.$transaction(async (transaction) => {
       const current = await transaction.order.findFirst({
         where: { id, hotelId },
-        select: { id: true, status: true, tableId: true },
+        select: { id: true, status: true, paymentStatus: true, tableId: true },
       });
       if (!current) throw new NotFoundException('Order not found.');
       if (!STATUS_TRANSITIONS[current.status].includes(status)) {
@@ -316,12 +316,37 @@ export class OrdersService {
         );
       }
 
+      if (
+        status === OrderStatus.COMPLETED &&
+        current.paymentStatus !== PaymentStatus.PAID
+      ) {
+        throw new BadRequestException(
+          'Unpaid order cannot be marked as completed. Please settle payment first.',
+        );
+      }
+
+      if (
+        status === OrderStatus.CANCELLED &&
+        current.paymentStatus === PaymentStatus.PAID
+      ) {
+        throw new BadRequestException('A paid order cannot be cancelled.');
+      }
+
+      const nextStatus =
+        status === OrderStatus.SERVED &&
+          current.paymentStatus === PaymentStatus.PAID
+          ? OrderStatus.COMPLETED
+          : status;
+
       const updated = await transaction.order.update({
         where: { id },
-        data: { status },
+        data: { status: nextStatus },
         select: ORDER_DETAILS,
       });
-      if (status === OrderStatus.CANCELLED) {
+      if (
+        nextStatus === OrderStatus.CANCELLED ||
+        nextStatus === OrderStatus.COMPLETED
+      ) {
         await this.releaseTableWhenSettled(
           transaction,
           hotelId,
@@ -355,9 +380,13 @@ export class OrdersService {
           subTotal: true,
           vatAmount: true,
           discount: true,
+          status: true,
         },
       });
       if (!order) throw new NotFoundException('Order not found.');
+      if (order.status === OrderStatus.CANCELLED) {
+        throw new BadRequestException('Cannot pay for a cancelled order.');
+      }
       if (order.paymentStatus === PaymentStatus.PAID) {
         throw new BadRequestException('This order has already been paid.');
       }
@@ -378,6 +407,7 @@ export class OrdersService {
           'Discount cannot exceed the order subtotal and VAT.',
         );
       }
+      const shouldCompleteNow = order.status === OrderStatus.SERVED;
       const updated = await transaction.order.update({
         where: { id },
         data: {
@@ -385,17 +415,20 @@ export class OrdersService {
           grandTotal: roundMoney(payable),
           paymentStatus: PaymentStatus.PAID,
           paymentMethod: dto.paymentMethod.trim(),
+          ...(shouldCompleteNow ? { status: OrderStatus.COMPLETED } : {}),
         },
         select: ORDER_DETAILS,
       });
 
-      await this.releaseTableWhenSettled(
-        transaction,
-        hotelId,
-        order.tableId,
-        id,
-        true,
-      );
+      if (shouldCompleteNow) {
+        await this.releaseTableWhenSettled(
+          transaction,
+          hotelId,
+          order.tableId,
+          id,
+          true,
+        );
+      }
       return updated;
     });
     this.realtimeGateway.emitOrderUpdated(hotelId, updated);

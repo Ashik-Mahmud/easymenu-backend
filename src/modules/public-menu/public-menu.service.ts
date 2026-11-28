@@ -53,7 +53,7 @@ export class PublicMenuService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtimeGateway: RealtimeGateway,
-  ) {}
+  ) { }
 
   async getMenu(qrToken: string) {
     const table = await this.prisma.table.findFirst({
@@ -309,10 +309,37 @@ export class PublicMenuService {
         createdAt: true,
         updatedAt: true,
         table: { select: { name: true } },
+        grandTotal: true,
+        items: {
+          select: {
+            menuItem: { select: { name: true, id: true } },
+            quantity: true,
+            unitPrice: true,
+            totalPrice: true,
+          },
+        },
       },
     });
     if (!order) throw new NotFoundException('Order not found.');
-    return order;
+
+    const orderDetails = {
+      id: order.id,
+      invoiceNumber: order.invoiceNumber,
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      createdAt: order.createdAt,
+      updatedAt: order.updatedAt,
+      table: order.table,
+      grandTotal: order.grandTotal,
+      items: order.items.map((item) => ({
+        id: item?.menuItem?.id,
+        name: item.menuItem.name,
+        quantity: item.quantity,
+        price: item.unitPrice,
+      })),
+    };
+    return orderDetails;
+
   }
 
   async createServiceRequest(qrToken: string, dto: CreateServiceRequestDto) {
