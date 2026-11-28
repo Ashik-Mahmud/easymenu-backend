@@ -34,14 +34,15 @@ const ORDER_DETAILS = {
   customerNote: true,
   createdAt: true,
   updatedAt: true,
-  table: { select: { id: true, name: true } },
+  table: { select: { id: true, name: true,  } },
   items: {
     select: {
       id: true,
       quantity: true,
       unitPrice: true,
       totalPrice: true,
-      menuItem: { select: { id: true, name: true } },
+      menuItem: { select: { id: true, name: true,  } },
+      
     },
   },
 } satisfies Prisma.OrderSelect;
