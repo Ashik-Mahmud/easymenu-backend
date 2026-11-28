@@ -426,6 +426,12 @@ export class PublicMenuService {
             tableId: table.id,
             type: dto.type,
           },
+          select: {
+            hotelId: true,
+            type: true,
+            table: { select: { id: true, name: true } },
+            id: true,
+          }
         });
         await transaction.activityLog.create({
           data: {
