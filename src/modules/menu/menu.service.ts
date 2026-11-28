@@ -1,19 +1,19 @@
 import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
+    BadRequestException,
+    ForbiddenException,
+    Injectable,
+    NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { paginated } from '../../common/utils/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
-  CreateCategoryDto,
-  CreateMenuItemDto,
-  MenuItemQueryDto,
-  UpdateCategoryDto,
-  UpdateMenuItemDto,
+    CreateCategoryDto,
+    CreateMenuItemDto,
+    MenuItemQueryDto,
+    UpdateCategoryDto,
+    UpdateMenuItemDto,
 } from './dto/menu.dto';
 
 @Injectable()
@@ -37,7 +37,8 @@ export class MenuService {
     const limit = query.limit;
     const where: Prisma.CategoryWhereInput = {
       hotelId,
-      isActive: true,
+      // isActive: true,
+      
       ...(query.search
         ? { name: { contains: query.search.trim(), mode: 'insensitive' } }
         : {}),
