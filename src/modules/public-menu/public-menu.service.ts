@@ -1,25 +1,25 @@
 import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  HttpException,
-  HttpStatus,
-  Injectable,
-  NotFoundException,
+    BadRequestException,
+    ConflictException,
+    ForbiddenException,
+    HttpException,
+    HttpStatus,
+    Injectable,
+    NotFoundException,
 } from '@nestjs/common';
 import {
-  OrderStatus,
-  OrderType,
-  PaymentStatus,
-  Prisma,
-  SubscriptionStatus,
+    OrderStatus,
+    OrderType,
+    PaymentStatus,
+    Prisma,
+    SubscriptionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { nextInvoiceNumber } from '../orders/order-invoice';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import {
-  CreatePublicOrderDto,
-  CreateServiceRequestDto,
+    CreatePublicOrderDto,
+    CreateServiceRequestDto,
 } from './dto/public-menu.dto';
 
 const TABLE_WITH_HOTEL = {
@@ -102,6 +102,8 @@ export class PublicMenuService {
             price: true,
             imageUrl: true,
             preparationTime: true,
+            isAvailable: true,
+            deletedAt: true,
           },
           orderBy: { name: 'asc' },
         },
