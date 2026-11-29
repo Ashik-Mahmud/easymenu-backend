@@ -10,6 +10,7 @@ import {
   Body,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import {
   ApiBearerAuth,
   ApiConsumes,
@@ -42,6 +43,7 @@ export class UploadsController {
   @Roles(Role.SUPER_ADMIN, Role.OWNER, Role.MANAGER)
   @UseInterceptors(
     FileInterceptor('file', {
+      storage: memoryStorage(),
       limits: { fileSize: MAX_IMAGE_SIZE },
       fileFilter: (_request, file, callback) => {
         if (!IMAGE_TYPES.has(file.mimetype)) {
@@ -101,9 +103,13 @@ export class UploadsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Delete an image uploaded by this account' })
   @ApiOkResponse({ description: 'Image deleted.' })
-  @ApiResponse({ status: 400, description: 'Invalid image filename.' })
-  @ApiResponse({ status: 404, description: 'Image not found.' })
+  @ApiResponse({ status: 400, description: 'Invalid image identifier.' })
+  @ApiResponse({ status: 403, description: 'Image belongs to another hotel.' })
   deleteImage(@CurrentUser() user: JwtPayload, @Body() dto: DeleteImageDto) {
-    return this.uploadsService.deleteImage(user.hotelId, dto.filename);
+    return this.uploadsService.deleteImage(
+      user.hotelId,
+      user.role === Role.SUPER_ADMIN,
+      dto,
+    );
   }
 }

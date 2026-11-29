@@ -1,7 +1,7 @@
 import {
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
+    ForbiddenException,
+    Injectable,
+    NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PaginationDto } from '../../common/dto/pagination.dto';
@@ -60,13 +60,13 @@ export class HotelsService {
     }
 
     const data: Prisma.HotelUpdateManyMutationInput = {};
-    if (dto.name !== undefined) data.name = dto.name.trim();
-    if (dto.slogan !== undefined) data.slogan = dto.slogan.trim() || null;
-    if (dto.logoUrl !== undefined) data.logoUrl = dto.logoUrl.trim() || null;
-    if (dto.address !== undefined) data.address = dto.address.trim() || null;
-    if (dto.phone !== undefined) data.phone = dto.phone.trim();
+    if (dto.name !== undefined) data.name = dto.name?.trim();
+    if (dto.slogan !== undefined) data.slogan = dto.slogan?.trim() || null;
+    if (dto.logoUrl !== undefined) data.logoUrl = dto.logoUrl?.trim() || null;
+    if (dto.address !== undefined) data.address = dto.address?.trim() || null;
+    if (dto.phone !== undefined) data.phone = dto.phone?.trim();
     if (dto.currency !== undefined) {
-      data.currency = dto.currency.trim().toUpperCase();
+      data.currency = dto.currency?.trim().toUpperCase();
     }
     if (dto.vatPercentage !== undefined) {
       data.vatPercentage = dto.vatPercentage;

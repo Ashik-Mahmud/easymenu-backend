@@ -10,6 +10,9 @@ export const appEnvSchema = z.object({
   JWT_EXPIRES_IN: z.string().trim().min(1).default('7d'),
   SSL_STORE_ID: z.string().trim().optional(),
   SSL_STORE_PASSWORD: z.string().trim().optional(),
+  CLOUDINARY_CLOUD_NAME: z.string().trim().optional(),
+  CLOUDINARY_API_KEY: z.string().trim().optional(),
+  CLOUDINARY_API_SECRET: z.string().trim().optional(),
   SSL_API_URL: z
     .string()
     .url()
